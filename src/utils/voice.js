@@ -32,8 +32,10 @@ export function forwardVoiceUpdate(lavalink, data) {
   if (data.t === 'VOICE_SERVER_UPDATE') {
     const { guild_id: guildId, token, endpoint } = data.d;
     if (!endpoint) return; // The voice server went away; Discord sends the new one next.
-    const last = lavalink.getPlayer(guildId)?.voice;
-    if (last?.endpoint === endpoint && last.token === token) {
+    const player = lavalink.getPlayer(guildId);
+    if (player?.voice?.endpoint === endpoint && player.voice.token === token) {
+      player.set('voiceRefreshes', (player.get('voiceRefreshes') ?? 0) + 1);
+      player.set('voiceRefreshedAt', Date.now());
       log.info(`Refreshing Lavalink's voice connection in guild ${guildId}`);
       data = { ...data, d: { ...data.d, endpoint: endpoint.toUpperCase() } };
     }

@@ -1,5 +1,5 @@
 import { SlashCommandBuilder } from 'discord.js';
-import { box, divider, message, replyError, small, trackLink } from '../../utils/ui.js';
+import { box, divider, message, msToTime, replyError, small, trackLink } from '../../utils/ui.js';
 
 /** 42s ago / 5m ago / 3h ago */
 function ago(at) {
@@ -25,30 +25,36 @@ export default {
       return replyError(interaction, `Join <#${botVoice.id}> to see debug info.`);
     }
 
+    // Ask Lavalink itself: what the bot remembers goes stale while nothing is playing.
+    await interaction.deferReply();
+    const live = await player.node.fetchPlayer(interaction.guildId).then((p) => (p?.state ? p : null), () => null);
+
     const me = interaction.guild.members.me.voice;
-    const status = player.paused ? 'Paused' : player.playing ? 'Playing' : 'Idle';
+    const status = !live ? 'Unknown (Lavalink has no player for this server or did not answer)'
+      : !live.track ? 'Idle' : live.paused ? 'Paused' : 'Playing';
     const loop = { track: 'Track', queue: 'Queue' }[player.repeatMode] ?? 'Off';
     const closed = player.get('voiceClosed');
+    const refreshes = player.get('voiceRefreshes') ?? 0;
     const frames = player.node?.stats?.frameStats;
 
     const playerLines = [
       `**Status:** ${status}`,
       `**Voice channel:** <#${botVoice.id}>`,
-      `**Volume:** ${player.volume}%`,
+      `**Volume:** ${live?.volume ?? player.volume}%`,
       `**Track:** ${player.queue.current ? trackLink(player.queue.current.info) : 'Nothing is playing.'}`,
+      `**Position:** ${live?.track ? msToTime(live.state.position) : 'N/A'}`,
       `**Up next:** ${player.queue.tracks.length} · **History:** ${player.queue.previous.length}`,
       `**Loop:** ${loop} · **Autoplay:** ${player.get('autoplay') ? 'On' : 'Off'}`,
     ];
 
-    // What Lavalink last reported about its own connection to Discord's voice server.
+    // Lavalink's own view of its connection to Discord. One that died silently still counts as connected.
     const voiceLines = [
-      `**Lavalink voice:** ${player.connected ? 'Connected' : 'Not connected'}`,
-      `**Voice ping:** ${player.ping?.ws > 0 ? `${player.ping.ws}ms` : 'N/A'}`,
-      `**Endpoint:** ${player.voice?.endpoint || 'N/A'}`,
+      `**Lavalink voice:** ${!live ? 'Unknown' : live.state.connected ? 'Connected' : 'Not connected'}`,
+      `**Voice ping:** ${live?.state.ping > 0 ? `${live.state.ping}ms` : 'N/A'}`,
+      `**Endpoint:** ${live?.voice.endpoint.toLowerCase() || 'N/A'}`,
       `**Region setting:** ${botVoice.rtcRegion ?? 'Auto'}`,
-      `**Last position update:** ${player.lastPositionChange ? ago(player.lastPositionChange) : 'N/A'}`,
       `**Last drop:** ${closed ? `${closed.code}${closed.reason ? ` ${closed.reason}` : ''} · ${ago(closed.at)}` : 'None'}`,
-      `**Rejoins:** ${player.get('voiceRejoins') ?? 0}`,
+      `**Refreshes:** ${refreshes}${refreshes ? ` · ${ago(player.get('voiceRefreshedAt'))}` : ''} · **Rejoin attempts:** ${player.get('voiceRejoins') ?? 0}`,
       `**Listeners:** ${botVoice.members.filter((m) => !m.user.bot).size}`,
       `**Server muted:** ${me.serverMute ? 'Yes' : 'No'} · **Suppressed:** ${me.suppress ? 'Yes' : 'No'}`,
     ];
@@ -60,7 +66,7 @@ export default {
         : '**Frames:** N/A',
     ];
 
-    await interaction.reply(message(box(
+    await interaction.editReply(message(box(
       '**Player**',
       small(playerLines.join('\n')),
       divider(),
