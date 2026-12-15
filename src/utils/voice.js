@@ -20,3 +20,23 @@ export async function rejoinVoice(player, why) {
     log.warn(`Voice rejoin failed in guild ${player.guildId}: ${err.message}`);
   }
 }
+
+/**
+ * Passes Discord's voice events on to Lavalink. Discord sends the voice server details again when the
+ * connection has to be made anew, often with exactly the same values. Lavalink ignores those while it
+ * believes its connection is still open, even when that connection died silently, and the bot stays
+ * mute. Host names ignore letter case but Lavalink's comparison doesn't, so changing the case makes it
+ * reconnect while the song keeps playing and the bot stays in the channel.
+ */
+export function forwardVoiceUpdate(lavalink, data) {
+  if (data.t === 'VOICE_SERVER_UPDATE') {
+    const { guild_id: guildId, token, endpoint } = data.d;
+    if (!endpoint) return; // The voice server went away; Discord sends the new one next.
+    const last = lavalink.getPlayer(guildId)?.voice;
+    if (last?.endpoint === endpoint && last.token === token) {
+      log.info(`Refreshing Lavalink's voice connection in guild ${guildId}`);
+      data = { ...data, d: { ...data.d, endpoint: endpoint.toUpperCase() } };
+    }
+  }
+  return lavalink.sendRawData(data);
+}

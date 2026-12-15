@@ -5,6 +5,7 @@ import { loadCommands } from './handlers/commandHandler.js';
 import { loadEvents } from './handlers/eventHandler.js';
 import { log } from './utils/logger.js';
 import { dashboardEnabled } from './utils/features.js';
+import { forwardVoiceUpdate } from './utils/voice.js';
 
 // ── Validate required env vars ─────────────────────────────────────────────
 const required = ['BOT_TOKEN', 'CLIENT_ID', 'LAVALINK_NODES'];
@@ -83,7 +84,7 @@ client.lavalink = new LavalinkManager({
 // ── Raw Gateway Forwarding ─────────────────────────────────────────────────
 client.on('raw', (data) => {
   if (data.t === 'VOICE_SERVER_UPDATE' || data.t === 'VOICE_STATE_UPDATE') {
-    client.lavalink.sendRawData(data);
+    forwardVoiceUpdate(client.lavalink, data);
   }
 });
 
