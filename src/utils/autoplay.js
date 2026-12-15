@@ -5,19 +5,16 @@
  * right now. Its 20 strongest matches are queued, and when those run out the last song seeds the next 20.
  *
  * For a YouTube song, the batch is simply YouTube's own mix for it (the song itself aside, as is).
- * For songs from any other source:
- * with LASTFM_API_KEY set, similar songs come from Last.fm, strongest match first (Deezer only looks
- * them up). Without it, or when Last.fm knows nothing about the song, they come from Deezer's public API:
- * the artist's radio plus the top songs of similar artists. Songs from any source (Spotify, Apple Music,
- * ...) are mapped to Deezer by ISRC, falling back to a title + artist search. Playback always goes
- * through Lavalink using the Deezer link.
+ * For songs from any other source, they are Deezer's own recommendations for the song (LavaSrc's
+ * `dzrec:`). When that gives nothing they come from Deezer's public API: the artist's radio plus the top
+ * songs of similar artists. Songs from any source (Spotify, Apple Music, ...) are mapped to Deezer by
+ * ISRC, falling back to a title + artist search. Playback always goes through Lavalink using Deezer.
  */
 import { log } from './logger.js';
 import { MAX_QUEUE_SIZE } from './limits.js';
 import { firstArtist, keyOf, norm } from './trackKey.js';
 
 const DEEZER = 'https://api.deezer.com';
-const LASTFM = 'https://ws.audioscrobbler.com/2.0/';
 
 const BATCH = 20;              // songs queued per refill
 const RADIO_TOP = 25;
@@ -61,8 +58,6 @@ function shuffle(list) {
   }
   return a;
 }
-
-export const lastfmEnabled = () => !!process.env.LASTFM_API_KEY;
 
 // ── Mapping songs onto Deezer ──────────────────────────────────────────────
 
@@ -119,33 +114,6 @@ function artistPools(artistId) {
   });
 }
 
-/** Last.fm's similar songs as { title, artist, match }, strongest first. Empty without a key or on error. */
-function lastfmSimilar(artist, title) {
-  if (!lastfmEnabled()) return Promise.resolve([]);
-  return cached(`lastfm:${keyOf(title, artist)}`, 30 * 60_000, async () => {
-    const url = new URL(LASTFM);
-    url.search = new URLSearchParams({
-      method: 'track.getsimilar',
-      artist: firstArtist(artist),
-      track: title.replace(/\s*[(\[].*?[)\]]/g, '').trim(),
-      autocorrect: '1',
-      limit: '100',
-      api_key: process.env.LASTFM_API_KEY,
-      format: 'json',
-    }).toString();
-    const res = await fetch(url, { signal: AbortSignal.timeout(FETCH_TIMEOUT_MS) });
-    const data = await res.json().catch(() => ({}));
-    if (data.error) throw new Error(`Last.fm: ${data.message}`);
-    return (data.similartracks?.track ?? [])
-      .map((t) => ({ title: t.name, artist: t.artist?.name ?? '', match: Number(t.match) || 0 }))
-      .sort((a, b) => b.match - a.match);
-  }).catch((err) => {
-    // "Track not found" just means Last.fm has no data for this song; not worth a warning.
-    if (!/not found/i.test(err.message)) log.warn(`autoplay: ${err.message}`);
-    return [];
-  });
-}
-
 // ── Choosing songs ─────────────────────────────────────────────────────────
 
 /** Every song to avoid: what's playing, recent history, what's already queued, and past autoplay picks. */
@@ -174,17 +142,24 @@ function accept(ctx, track) {
   return track;
 }
 
-/** The strongest Last.fm match that is playable and not played yet. */
-async function pickLastfm(ctx) {
-  for (const c of ctx.lastfm.slice(0, 60)) {
-    if (BAD_VERSION.test(c.title) || ctx.seen.has(keyOf(c.title, c.artist))) continue;
-    const track = await findOnDeezer(c.artist, c.title).catch(() => null);
-    if (acceptable(ctx, track)) return accept(ctx, track);
+/** Deezer's recommendations for the seed, in Deezer's order, as playable Lavalink tracks. */
+async function deezerRecommendations(player, ctx, count) {
+  const seed = await resolveDeezer(ctx.seed);
+  if (!seed?.id) return [];
+  const res = await player.search({ query: `dzrec:${seed.id}` }, AUTOPLAY_REQUESTER);
+  const picks = [];
+  for (const track of res?.tracks ?? []) {
+    const { identifier: id, title, author, duration } = track.info;
+    const song = { id, title, duration: duration / 1000, artist: { name: author } };
+    if (!acceptable(ctx, song)) continue;
+    accept(ctx, song);
+    picks.push(track);
+    if (picks.length >= count) break;
   }
-  return null;
+  return picks;
 }
 
-/** Deezer's own picks: used only when Last.fm has nothing for the song. */
+/** Songs by the artist and similar artists: used only when Deezer has no recommendations for the song. */
 async function loadDeezerPools(ctx) {
   if (ctx.deezerPools) return;
   ctx.deezerPools = { radio: [], related: [], genres: [] };
@@ -279,20 +254,21 @@ export async function topUpAutoplay(player, count = BATCH) {
       }
     }
 
-    // Songs from Deezer, Spotify, ... (or a YouTube song whose mix didn't load) go through Last.fm and Deezer.
-    const needMore = !added && !stale;
-    const ctx = { seed, lastfm: [], seen: collectSeen(player), deezerPools: null };
-    if (needMore) ctx.lastfm = await lastfmSimilar(seed.info.author, seed.info.title);
-    const useLastfm = ctx.lastfm.length > 0;
-    if (needMore && !useLastfm) await loadDeezerPools(ctx);
-
-    for (let i = 0; needMore && i < need; i++) {
-      let pick = useLastfm ? await pickLastfm(ctx) : await pickDeezer(ctx);
-      // Last.fm knew the song but nothing it suggested could be played: fall back to Deezer's picks.
-      if (!pick && useLastfm && !added) {
-        await loadDeezerPools(ctx);
-        pick = await pickDeezer(ctx);
+    // Songs from Deezer, Spotify, ... (or a YouTube song whose mix didn't load) go through Deezer.
+    const ctx = { seed, seen: collectSeen(player), deezerPools: null };
+    if (!added && !stale) {
+      const picks = await deezerRecommendations(player, ctx, need).catch((err) => { log.warn(`autoplay: Deezer recommendations: ${err.message}`); return []; });
+      if (generation(player) !== gen) stale = true;
+      else if (picks.length) {
+        await player.queue.add(picks);
+        added += picks.length;
       }
+    }
+
+    const needMore = !added && !stale;
+    if (needMore) await loadDeezerPools(ctx);
+    for (let i = 0; needMore && i < need; i++) {
+      const pick = await pickDeezer(ctx);
       if (!pick) break;
       const track = await toLavalinkTrack(player, pick).catch(() => null);
       if (!track) continue;

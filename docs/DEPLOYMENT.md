@@ -45,7 +45,6 @@ Browser ──HTTPS──> nginx or Cloudflare ──HTTP──> bot container :
 - A Linux server with **Docker** and **Docker Compose** (Docker 24+ is fine).
 - A **domain name** you control, for example `music.example.com`, pointing at the server (nginx option) or managed in Cloudflare (tunnel option).
 - A Discord application with a bot (next section).
-- Optional: a free [Last.fm API key](https://www.last.fm/api/account/create) for better autoplay recommendations.
 
 ## 3. Discord setup
 
@@ -103,7 +102,6 @@ Edit `.env`. Everything below goes in that one file.
 | `TRUST_PROXY` | `1` when exactly one proxy sits in front (nginx **or** the tunnel). Use `2` if two do (for example Cloudflare's proxy in front of nginx). Without it, rate limits see every visitor as the proxy's address and everyone shares one limit. |
 | `SESSION_SECRET` | A random string of **at least 32 characters** that signs login cookies. Generate one with `openssl rand -hex 32`. If you set a shorter value the dashboard refuses to start. If you leave it empty it is derived from `BOT_TOKEN`, so rotating the token logs everyone out. |
 | `LRCLIB_URL` | Lyrics API base, default `https://lrclib.net/api`. Point it at your own server or proxy of lrclib (same `/get` and `/search` endpoints). Include `/api`, no trailing slash. |
-| `LASTFM_API_KEY` | Your Last.fm API key (the key only, not the shared secret). Autoplay uses Last.fm when it's set and Deezer otherwise. |
 
 ### Optional
 
@@ -128,7 +126,6 @@ DASHBOARD=true
 DASHBOARD_URL=https://music.example.com
 SESSION_SECRET=6f1c...64 hex characters...
 TRUST_PROXY=1
-LASTFM_API_KEY=...
 ```
 
 Note: `LAVALINK_NODES` in `.env` is overridden by the value in `docker-compose.yml` when you use the bundled Lavalink (see the next section).
@@ -387,4 +384,3 @@ You can run the bot directly if you provide Lavalink yourself.
 | Profile page says profiles are unavailable | The Node version is below 22.13, or the `data/` folder isn't writable by uid 1000 (`sudo chown 1000:1000 data`). |
 | Slash commands don't show up | Run `docker exec rae-bot node src/deploy-commands.js`. Global commands can take up to an hour; set `GUILD_ID` for instant registration in one server. |
 | The bot can't play anything | Check the Lavalink container is healthy (`docker compose ps`) and the log shows the node connecting. The password must match in all four places. |
-| Autoplay isn't using Last.fm | `LASTFM_API_KEY` is empty, or the container wasn't recreated after you added it. Use `docker compose up -d --force-recreate bot`; a plain restart doesn't re-read `.env`. |

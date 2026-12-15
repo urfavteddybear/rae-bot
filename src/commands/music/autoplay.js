@@ -1,6 +1,6 @@
 import { SlashCommandBuilder } from 'discord.js';
 import { requirePlayer, replySuccess } from '../../utils/ui.js';
-import { lastfmEnabled, setAutoplay } from '../../utils/autoplay.js';
+import { setAutoplay } from '../../utils/autoplay.js';
 
 export default {
   data: new SlashCommandBuilder()
@@ -16,8 +16,7 @@ export default {
 
     if (!enable) return replySuccess(interaction, 'Autoplay is now **disabled**. Songs it had queued were removed.');
 
-    const source = lastfmEnabled() ? 'Last.fm' : 'Deezer';
     const wait = player.queue.tracks.length ? ' It starts once the current queue runs out.' : '';
-    return replySuccess(interaction, `Autoplay is now **enabled** (${source}). It queues 20 songs at a time.${wait}`);
+    return replySuccess(interaction, `Autoplay is now **enabled**. It queues 20 songs at a time.${wait}`);
   },
 };

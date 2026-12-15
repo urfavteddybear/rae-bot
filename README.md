@@ -177,7 +177,7 @@ An Apple Music-style web player for your servers: now playing with live progress
 | `/previous` | Play the previous track |
 | `/replay` | Restart the current track |
 | `/seek [time]` | Seek to a timestamp (e.g. `1:30` or `90`) |
-| `/autoplay` | Toggle autoplay (queues 20 related songs at a time; for a YouTube song it uses YouTube's own mix) |
+| `/autoplay` | Toggle autoplay (queues 20 related songs at a time from Deezer's recommendations; for a YouTube song it uses YouTube's own mix) |
 
 ### 🔧 Player
 
@@ -231,7 +231,6 @@ The `bot` service depends on `lavalink` with a health check — it will wait up 
 | `DEFAULT_SEARCH_ENGINE` | ❌ | `dzsearch` | Default search prefix |
 | `INVITE_URL` | ❌ | auto-generated | Bot invite URL |
 | `SUPPORT_SERVER` | ❌ | — | Support server invite |
-| `LASTFM_API_KEY` | ❌ | — | Last.fm key for better autoplay recommendations |
 | `LRCLIB_URL` | ❌ | `https://lrclib.net/api` | lrclib API base for lyrics. Set it to route lookups through your own server or proxy (same `/get` and `/search` endpoints) |
 | `DASHBOARD` | ❌ | `false` | `true` turns the web dashboard on (needs `CLIENT_SECRET`). Off = lean bot: no web server, no database, no profile |
 | `CLIENT_SECRET` | ❌ | — | Discord OAuth2 secret, required when `DASHBOARD=true` |
