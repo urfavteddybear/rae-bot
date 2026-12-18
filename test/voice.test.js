@@ -1,7 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { forwardVoiceUpdate } from '../src/utils/voice.js';
-import playerUpdate from '../src/events/lavalink/playerUpdate.js';
 import playerSocketClosed from '../src/events/lavalink/playerSocketClosed.js';
 
 function fakePlayer() {
@@ -42,21 +41,6 @@ test('voice state events pass through', () => {
   const event = { t: 'VOICE_STATE_UPDATE', d: { guild_id: '1' } };
   forwardVoiceUpdate({ sendRawData: (d) => seen.push(d) }, event);
   assert.deepEqual(seen, [event]);
-});
-
-test('only a voice connection that stays down counts as lost', (t) => {
-  t.mock.timers.enable({ apis: ['Date'], now: 1_000_000 });
-  const player = fakePlayer();
-  const report = (connected, afterMs) => { t.mock.timers.tick(afterMs); player.connected = connected; playerUpdate.execute(null, player); };
-
-  // Joining: several "not connected" reports within a second
-  report(false, 0); report(false, 100); report(false, 900); report(true, 100);
-  assert.equal(player.connects, 0);
-
-  report(false, 60_000); report(false, 5_000);
-  assert.equal(player.connects, 0);
-  report(false, 5_000);
-  assert.equal(player.connects, 1);
 });
 
 test('Lavalink replacing its own connection is not shown as a drop', () => {

@@ -15,7 +15,7 @@ export default {
     log.warn(`Voice connection closed in guild ${player.guildId}: ${[code, reason, byRemote ? '(by Discord)' : ''].filter(Boolean).join(' ')}`);
     player.set('voiceClosed', { code, reason, at: Date.now() });
 
-    if (!byRemote) return; // playerUpdate steps in if it stays down
+    if (!byRemote) return;
     setTimeout(() => {
       if (client.lavalink.getPlayer(player.guildId) !== player) return;
       rejoinVoice(player, `closed with ${code}`);
