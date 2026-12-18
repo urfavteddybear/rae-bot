@@ -282,7 +282,7 @@ export function startWebServer(client) {
     res.json(await catalog.lyrics(title, artist ?? '', ms));
   }));
 
-  const SPOTIFY_ID = /^[A-Za-z0-9]{1,40}$/;
+  const PAGE_ID = /^[A-Za-z0-9]{1,40}$/;
 
   api.get('/search', lookupLimit, wrap(async (req, res) => {
     const q = typeof req.query.q === 'string' ? req.query.q.trim().slice(0, 100) : '';
@@ -291,12 +291,12 @@ export function startWebServer(client) {
   }));
 
   api.get('/album/:id', lookupLimit, wrap(async (req, res) => {
-    if (!SPOTIFY_ID.test(req.params.id)) throw new ControlError('Bad id');
+    if (!PAGE_ID.test(req.params.id)) throw new ControlError('Bad id');
     res.json(await catalog.album(client.lavalink, req.params.id));
   }));
 
   api.get('/artist/:id', lookupLimit, wrap(async (req, res) => {
-    if (!SPOTIFY_ID.test(req.params.id)) throw new ControlError('Bad id');
+    if (!PAGE_ID.test(req.params.id)) throw new ControlError('Bad id');
     res.json(await catalog.artist(client.lavalink, req.params.id));
   }));
 

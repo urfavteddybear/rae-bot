@@ -1,7 +1,8 @@
 /**
- * Metadata lookups for the dashboard. Search and album/artist pages go through Lavalink: with a YouTube
- * search engine (ytsearch, ytmsearch) songs only, otherwise Spotify via LavaSrc and LavaSearch (LavaSrc
- * plays those through its providers, Deezer first). Lyrics come from lrclib.net.
+ * Metadata lookups for the dashboard. Search and album/artist pages go through Lavalink, on the platform of
+ * DEFAULT_SEARCH_ENGINE: YouTube and YouTube Music give songs (each with the other's as "more"), Spotify,
+ * Apple Music and Deezer give songs, albums and artists through LavaSrc and LavaSearch. Lyrics come from
+ * lrclib.net.
  */
 import { firstArtist, norm } from '../utils/trackKey.js';
 import { lrclibBase } from '../utils/lrclib.js';
@@ -25,8 +26,14 @@ async function getJson(url) {
   return res.json();
 }
 
-/** The search engine from DEFAULT_SEARCH_ENGINE when it is YouTube's, Spotify for any other. */
-const engine = () => (/^ytm?search$/.test(process.env.DEFAULT_SEARCH_ENGINE ?? '') ? process.env.DEFAULT_SEARCH_ENGINE : 'spsearch');
+/** Where album and artist pages live, per search engine. YouTube has none. */
+const PAGE_BASE = { spsearch: 'https://open.spotify.com', amsearch: 'https://music.apple.com', dzsearch: 'https://www.deezer.com' };
+
+/** DEFAULT_SEARCH_ENGINE, or Deezer like /play when it is unset or not one the dashboard knows. */
+const engine = () => {
+  const e = process.env.DEFAULT_SEARCH_ENGINE;
+  return e === 'ytsearch' || e === 'ytmsearch' || PAGE_BASE[e] ? e : 'dzsearch';
+};
 
 function nodeOf(lavalink) {
   const node = [...lavalink.nodeManager.nodes.values()].find((n) => n.connected && n.sessionId);
@@ -88,44 +95,41 @@ export function findSong(lavalink, title, author) {
 export function search(lavalink, q) {
   return cached(`search:${engine()}:${q.toLowerCase()}`, 5 * 60_000, async () => {
     const node = nodeOf(lavalink);
-    if (engine() !== 'spsearch') {
+    // Songs come from the same search as /play. LavaSearch adds albums and artists: Apple Music's gives
+    // only a few songs.
+    const songs = node.search({ query: q, source: engine() });
+    if (!PAGE_BASE[engine()]) {
       // YouTube and YouTube Music go together: each one's results come with the other's as "more".
       const other = engine() === 'ytmsearch' ? 'ytsearch' : 'ytmsearch';
-      const [res, more] = await Promise.all([
-        node.search({ query: q, source: engine() }),
-        node.search({ query: q, source: other }).catch(() => ({ tracks: [] })),
-      ]);
+      const [res, more] = await Promise.all([songs, node.search({ query: q, source: other }).catch(() => ({ tracks: [] }))]);
       return { tracks: res.tracks.map(mapTrack), albums: [], artists: [], more: { source: other, tracks: more.tracks.map(mapTrack) } };
     }
-    try {
-      const res = await node.lavaSearch({ query: q, source: 'spsearch', types: ['track', 'album', 'artist'] });
-      return { tracks: res.tracks.map(mapTrack), albums: res.albums.map(mapAlbum), artists: res.artists.map(mapArtist) };
-    } catch (err) {
-      // Without the LavaSearch plugin, Lavalink can only search songs.
-      if (!(err instanceof RangeError)) throw err;
-      const res = await node.search({ query: q, source: 'spsearch' });
-      return { tracks: res.tracks.map(mapTrack), albums: [], artists: [] };
-    }
+    const [res, pages] = await Promise.all([
+      songs,
+      // Without the LavaSearch plugin, or when it fails, songs only.
+      node.lavaSearch({ query: q, source: engine(), types: ['album', 'artist'] }).catch(() => ({ albums: [], artists: [] })),
+    ]);
+    return { tracks: res.tracks.map(mapTrack), albums: pages.albums.map(mapAlbum), artists: pages.artists.map(mapArtist) };
   });
 }
 
-/** A Spotify album or artist page, loaded by its link. */
+/** An album or artist page on the search engine's platform, loaded by its link. */
 async function loadCollection(lavalink, kind, id) {
-  const url = `https://open.spotify.com/${kind}/${id}`;
+  const url = `${PAGE_BASE[engine()]}/${kind}/${id}`;
   const res = await nodeOf(lavalink).search({ query: url });
   if (!res.playlist) throw new Error(`Could not load ${url}`);
   return { url, ...res.playlist, tracks: res.tracks.map(mapTrack) };
 }
 
 export function album(lavalink, id) {
-  return cached(`album:${id}`, 30 * 60_000, async () => {
+  return cached(`album:${engine()}:${id}`, 30 * 60_000, async () => {
     const a = await loadCollection(lavalink, 'album', id);
     return { id, title: a.name, author: a.author, artwork: a.thumbnail, url: a.url, year: null, duration: a.duration, tracks: a.tracks };
   });
 }
 
 export function artist(lavalink, id) {
-  return cached(`artist:${id}`, 30 * 60_000, async () => {
+  return cached(`artist:${engine()}:${id}`, 30 * 60_000, async () => {
     const a = await loadCollection(lavalink, 'artist', id);
     return { id, name: a.author, picture: a.thumbnail, fans: null, url: a.url, tracks: a.tracks };
   });
