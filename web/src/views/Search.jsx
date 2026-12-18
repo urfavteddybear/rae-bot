@@ -126,7 +126,7 @@ export function Search({ guildBase }) {
 
   return (
     <div className="page">
-      <Segmented tabs items={TABS.map(([id, label]) => ({ id, label }))} value={tab} onSelect={setTab} className="seg-start" ariaLabel="Search results" />
+      <Segmented tabs items={TABS.filter(([id]) => !value || id === 'all' || id === 'songs' || value[id].length).map(([id, label]) => ({ id, label }))} value={tab} onSelect={setTab} className="seg-start" ariaLabel="Search results" />
 
       <div key={`${q}|${tab}`} className="fade-stack">
       {loading ? <p className="empty-note">Searching…</p> : null}

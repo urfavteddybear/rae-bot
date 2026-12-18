@@ -1,11 +1,11 @@
 /**
- * Metadata lookups for the dashboard: Deezer's public API for search/browse and
- * lrclib.net for lyrics. Playback itself always goes through Lavalink.
+ * Metadata lookups for the dashboard. Search and album/artist pages go through Lavalink: with a YouTube
+ * search engine (ytsearch, ytmsearch) songs only, otherwise Spotify via LavaSrc and LavaSearch (LavaSrc
+ * plays those through its providers, Deezer first). Lyrics come from lrclib.net.
  */
 import { firstArtist, norm } from '../utils/trackKey.js';
 import { lrclibBase } from '../utils/lrclib.js';
 
-const DEEZER = 'https://api.deezer.com';
 const UA = 'RaeMusicBot/1.0 (https://github.com/urfavteddybear/rae)';
 
 const cache = new Map();
@@ -25,89 +25,88 @@ async function getJson(url) {
   return res.json();
 }
 
+/** The search engine from DEFAULT_SEARCH_ENGINE when it is YouTube's, Spotify for any other. */
+const engine = () => (/^ytm?search$/.test(process.env.DEFAULT_SEARCH_ENGINE ?? '') ? process.env.DEFAULT_SEARCH_ENGINE : 'spsearch');
+
+function nodeOf(lavalink) {
+  const node = [...lavalink.nodeManager.nodes.values()].find((n) => n.connected && n.sessionId);
+  if (!node) throw new Error('No Lavalink node is connected');
+  return node;
+}
+
+const idOf = (url) => url?.split('/').pop() ?? null;
+
 const mapTrack = (t) => ({
-  id: String(t.id),
-  title: t.title,
-  author: t.artist?.name ?? 'Unknown',
-  album: t.album?.title ?? null,
-  albumId: t.album?.id ? String(t.album.id) : null,
-  artistId: t.artist?.id ? String(t.artist.id) : null,
-  duration: (t.duration ?? 0) * 1000,
-  artwork: t.album?.cover_medium ?? t.album?.cover ?? null,
-  explicit: !!t.explicit_lyrics,
-  url: `https://www.deezer.com/track/${t.id}`,
+  id: t.info.identifier,
+  title: t.info.title,
+  author: t.info.author ?? 'Unknown',
+  album: t.pluginInfo?.albumName ?? null,
+  duration: t.info.duration ?? 0,
+  artwork: t.info.artworkUrl ?? null,
+  url: t.info.uri,
 });
 
-const mapAlbum = (a) => ({
-  id: String(a.id),
-  title: a.title,
-  author: a.artist?.name ?? null,
-  artwork: a.cover_big ?? a.cover_medium ?? null,
-  url: `https://www.deezer.com/album/${a.id}`,
-});
+const mapAlbum = ({ info, pluginInfo: p }) => ({ id: idOf(p.url), title: info.name, author: p.author ?? null, artwork: p.artworkUrl ?? null, url: p.url });
 
-const mapArtist = (a) => ({
-  id: String(a.id),
-  name: a.name,
-  picture: a.picture_xl ?? a.picture_big ?? a.picture_medium ?? null,
-  fans: a.nb_fan ?? null,
-  url: `https://www.deezer.com/artist/${a.id}`,
-});
+const mapArtist = ({ pluginInfo: p }) => ({ id: idOf(p.url), name: p.author, picture: p.artworkUrl ?? null, url: p.url });
 
 /**
- * The Deezer link for a song known only by title and artist (for example one that was played from
- * Spotify). Only an exact title and artist match is accepted; returns null otherwise.
+ * A playable link for a song known only by title and artist (for example one that was played from
+ * another source and is now in someone's history): the search result with the same title and artist,
+ * or the first result.
  */
-export function findSong(title, author) {
-  return cached(`song:${norm(title)}|${norm(firstArtist(author))}`, 6 * 60 * 60_000, async () => {
+export function findSong(lavalink, title, author) {
+  return cached(`song:${engine()}:${norm(title)}|${norm(firstArtist(author))}`, 6 * 60 * 60_000, async () => {
     const plainTitle = title.replace(/\s*[(\[].*?[)\]]/g, '').trim() || title;
-    const res = await getJson(`${DEEZER}/search?q=${encodeURIComponent(`${firstArtist(author)} ${plainTitle}`)}&limit=5`);
+    const res = await nodeOf(lavalink).search({ query: `${firstArtist(author)} ${plainTitle}`, source: engine() });
     const wantTitle = norm(title);
     const wantArtist = norm(firstArtist(author));
-    const hit = (res.data ?? []).find((t) => {
-      const name = norm(t.artist?.name);
-      return norm(t.title) === wantTitle && (name.includes(wantArtist) || wantArtist.includes(name));
-    });
-    return hit ? `https://www.deezer.com/track/${hit.id}` : null;
+    const hit = res.tracks.find((t) => {
+      const name = norm(t.info.author);
+      return norm(t.info.title) === wantTitle && (name.includes(wantArtist) || wantArtist.includes(name));
+    }) ?? res.tracks[0];
+    return hit?.info.uri ?? null;
   });
 }
 
-export function search(q) {
-  return cached(`search:${q.toLowerCase()}`, 5 * 60_000, async () => {
-    const enc = encodeURIComponent(q);
-    const [tracks, albums, artists] = await Promise.all([
-      getJson(`${DEEZER}/search?q=${enc}&limit=20`),
-      getJson(`${DEEZER}/search/album?q=${enc}&limit=12`),
-      getJson(`${DEEZER}/search/artist?q=${enc}&limit=12`),
-    ]);
-    return {
-      tracks: (tracks.data ?? []).map(mapTrack),
-      albums: (albums.data ?? []).map(mapAlbum),
-      artists: (artists.data ?? []).map(mapArtist),
-    };
+export function search(lavalink, q) {
+  return cached(`search:${engine()}:${q.toLowerCase()}`, 5 * 60_000, async () => {
+    const node = nodeOf(lavalink);
+    if (engine() !== 'spsearch') {
+      const res = await node.search({ query: q, source: engine() });
+      return { tracks: res.tracks.map(mapTrack), albums: [], artists: [] };
+    }
+    try {
+      const res = await node.lavaSearch({ query: q, source: 'spsearch', types: ['track', 'album', 'artist'] });
+      return { tracks: res.tracks.map(mapTrack), albums: res.albums.map(mapAlbum), artists: res.artists.map(mapArtist) };
+    } catch (err) {
+      // Without the LavaSearch plugin, Lavalink can only search songs.
+      if (!(err instanceof RangeError)) throw err;
+      const res = await node.search({ query: q, source: 'spsearch' });
+      return { tracks: res.tracks.map(mapTrack), albums: [], artists: [] };
+    }
   });
 }
 
-export function album(id) {
+/** A Spotify album or artist page, loaded by its link. */
+async function loadCollection(lavalink, kind, id) {
+  const url = `https://open.spotify.com/${kind}/${id}`;
+  const res = await nodeOf(lavalink).search({ query: url });
+  if (!res.playlist) throw new Error(`Could not load ${url}`);
+  return { url, ...res.playlist, tracks: res.tracks.map(mapTrack) };
+}
+
+export function album(lavalink, id) {
   return cached(`album:${id}`, 30 * 60_000, async () => {
-    const a = await getJson(`${DEEZER}/album/${id}`);
-    const albumTracks = (a.tracks?.data ?? []).map((t) => mapTrack({ ...t, album: { id: a.id, title: a.title, cover_medium: a.cover_medium } }));
-    return {
-      ...mapAlbum(a),
-      year: a.release_date?.slice(0, 4) ?? null,
-      duration: (a.duration ?? 0) * 1000,
-      tracks: albumTracks,
-    };
+    const a = await loadCollection(lavalink, 'album', id);
+    return { id, title: a.name, author: a.author, artwork: a.thumbnail, url: a.url, year: null, duration: a.duration, tracks: a.tracks };
   });
 }
 
-export function artist(id) {
+export function artist(lavalink, id) {
   return cached(`artist:${id}`, 30 * 60_000, async () => {
-    const [a, top] = await Promise.all([
-      getJson(`${DEEZER}/artist/${id}`),
-      getJson(`${DEEZER}/artist/${id}/top?limit=20`),
-    ]);
-    return { ...mapArtist(a), tracks: (top.data ?? []).map(mapTrack) };
+    const a = await loadCollection(lavalink, 'artist', id);
+    return { id, name: a.author, picture: a.thumbnail, fans: null, url: a.url, tracks: a.tracks };
   });
 }
 

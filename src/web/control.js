@@ -1,10 +1,8 @@
-import { MAX_QUEUE_SIZE } from '../utils/limits.js';
+import { MAX_QUEUE_SIZE, isAllowedUrl } from '../utils/limits.js';
 import { resetAutoplay, setAutoplay } from '../utils/autoplay.js';
 import { findSong } from './catalog.js';
 import { pausePlayer, resumePlayer } from '../utils/playback.js';
 import { applyStay247, getStay247 } from '../utils/stay247.js';
-
-const DEEZER_URL = /^https:\/\/(www\.)?deezer\.com\/(?:[a-z]{2}\/)?(track|album|artist|playlist)\/\d{1,15}$/;
 
 export class ControlError extends Error {
   constructor(message, status = 400) {
@@ -119,15 +117,15 @@ export async function perform(client, guild, user, action, body = {}) {
     const title = String(body.title ?? '').slice(0, 200).trim();
     const author = String(body.author ?? '').slice(0, 200).trim();
     if (!title) throw new ControlError('Missing song');
-    const stored = typeof body.uri === 'string' && body.uri.length < 200 && /\/track\/\d+$/.test(body.uri) && DEEZER_URL.test(body.uri) ? body.uri : null;
-    const url = stored ?? await findSong(title, author).catch(() => null);
+    const stored = typeof body.uri === 'string' && body.uri.length < 200 && isAllowedUrl(body.uri) ? body.uri : null;
+    const url = stored ?? await findSong(client.lavalink, title, author).catch(() => null);
     if (!url) throw new ControlError("Couldn't find that song to play.", 404);
     return perform(client, guild, user, 'add', { url, now: !!body.now, next: !!body.next });
   }
 
   if (action === 'add') {
     const url = String(body.url ?? '');
-    if (!DEEZER_URL.test(url)) throw new ControlError('Unsupported link.');
+    if (url.length > 200 || !isAllowedUrl(url)) throw new ControlError('Unsupported link.');
     const member = guild.members.cache.get(user.id);
     const requester = member?.user ?? { id: user.id, username: user.name, displayAvatarURL: () => user.avatar };
     const player = await ensurePlayer(client, guild, user.id);
