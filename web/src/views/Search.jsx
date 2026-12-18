@@ -119,7 +119,7 @@ export function Search({ guildBase }) {
   const q = params.get('q') ?? '';
   const tab = params.get('tab') ?? 'all';
   const { loading, error, value } = useFetch(() => api.search(q), [q]);
-  const adder = useAdder(value?.tracks.map((t) => t.id));
+  const adder = useAdder(value?.tracks.concat(value.more?.tracks ?? []).map((t) => t.id));
 
   const setTab = (t) => setParams({ q, ...(t === 'all' ? {} : { tab: t }) }, { replace: true });
   const top = value?.artists[0];
@@ -131,7 +131,7 @@ export function Search({ guildBase }) {
       <div key={`${q}|${tab}`} className="fade-stack">
       {loading ? <p className="empty-note">Searching…</p> : null}
       {error ? <p className="empty-note">Search failed. {error.message}</p> : null}
-      {value && !value.tracks.length && !value.albums.length && !value.artists.length ? <p className="empty-note">No results for “{q}”.</p> : null}
+      {value && !value.tracks.length && !value.albums.length && !value.artists.length && !value.more?.tracks.length ? <p className="empty-note">No results for “{q}”.</p> : null}
 
       {value && tab === 'all' ? (
         <>
@@ -156,6 +156,12 @@ export function Search({ guildBase }) {
               </section>
             ) : null}
           </div>
+          {value.more?.tracks.length ? (
+            <section className="list-section">
+              <h2 className="section-title">More from {value.more.source === 'ytsearch' ? 'YouTube' : 'YouTube Music'}</h2>
+              <TrackList tracks={value.more.tracks} limit={5} clickToAdd {...adder} />
+            </section>
+          ) : null}
           {value.albums.length ? <section><h2 className="section-title">Albums</h2><AlbumGrid albums={value.albums.slice(0, 6)} guildBase={guildBase} /></section> : null}
           {value.artists.length > 1 ? <section><h2 className="section-title">Artists</h2><ArtistGrid artists={value.artists.slice(1, 7)} guildBase={guildBase} /></section> : null}
         </>

@@ -89,8 +89,13 @@ export function search(lavalink, q) {
   return cached(`search:${engine()}:${q.toLowerCase()}`, 5 * 60_000, async () => {
     const node = nodeOf(lavalink);
     if (engine() !== 'spsearch') {
-      const res = await node.search({ query: q, source: engine() });
-      return { tracks: res.tracks.map(mapTrack), albums: [], artists: [] };
+      // YouTube and YouTube Music go together: each one's results come with the other's as "more".
+      const other = engine() === 'ytmsearch' ? 'ytsearch' : 'ytmsearch';
+      const [res, more] = await Promise.all([
+        node.search({ query: q, source: engine() }),
+        node.search({ query: q, source: other }).catch(() => ({ tracks: [] })),
+      ]);
+      return { tracks: res.tracks.map(mapTrack), albums: [], artists: [], more: { source: other, tracks: more.tracks.map(mapTrack) } };
     }
     try {
       const res = await node.lavaSearch({ query: q, source: 'spsearch', types: ['track', 'album', 'artist'] });
