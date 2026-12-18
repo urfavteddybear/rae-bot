@@ -1,6 +1,6 @@
 import { MAX_QUEUE_SIZE, isAllowedUrl } from '../utils/limits.js';
 import { resetAutoplay, setAutoplay } from '../utils/autoplay.js';
-import { findSong } from './catalog.js';
+import { findSong, shownTrack } from './catalog.js';
 import { pausePlayer, resumePlayer } from '../utils/playback.js';
 import { applyStay247, getStay247 } from '../utils/stay247.js';
 
@@ -129,7 +129,8 @@ export async function perform(client, guild, user, action, body = {}) {
     const member = guild.members.cache.get(user.id);
     const requester = member?.user ?? { id: user.id, username: user.name, displayAvatarURL: () => user.avatar };
     const player = await ensurePlayer(client, guild, user.id);
-    const res = await player.search({ query: url }, requester);
+    const shown = shownTrack(url);
+    const res = shown ? { loadType: 'track', tracks: [client.lavalink.utils.buildTrack(shown, requester)] } : await player.search({ query: url }, requester);
     if (!res?.tracks?.length || res.loadType === 'error' || res.loadType === 'empty') {
       throw new ControlError('Could not load that from Lavalink.', 404);
     }

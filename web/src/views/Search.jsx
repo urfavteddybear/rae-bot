@@ -135,7 +135,7 @@ export function Search({ guildBase }) {
 
       {value && tab === 'all' ? (
         <>
-          <div className="search-grid">
+          <div className={top ? 'search-grid' : undefined}>
             {top ? (
               <section>
                 <h2 className="section-title">Top result</h2>

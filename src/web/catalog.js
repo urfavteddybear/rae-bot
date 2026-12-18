@@ -36,7 +36,23 @@ function nodeOf(lavalink) {
 
 const idOf = (url) => url?.split('/').pop() ?? null;
 
-const mapTrack = (t) => ({
+/**
+ * Tracks shown on the dashboard, by link. Adding one queues this exact track: loading its link again can
+ * give poorer details (a YouTube Music song comes back as "Artist - Topic" without artwork).
+ */
+const shown = new Map();
+
+/** A track the dashboard showed recently, or undefined. */
+export const shownTrack = (url) => shown.get(url);
+
+const mapTrack = (t) => {
+  shown.delete(t.info.uri);
+  shown.set(t.info.uri, t);
+  if (shown.size > 1000) shown.delete(shown.keys().next().value);
+  return toSong(t);
+};
+
+const toSong = (t) => ({
   id: t.info.identifier,
   title: t.info.title,
   author: t.info.author ?? 'Unknown',
